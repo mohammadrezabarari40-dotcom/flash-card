@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install audio tool
+        run: pip install -q imageio-ffmpeg
 
       - name: Make and send podcast
         env:
@@ -22,7 +22,7 @@ jobs:
           VOICE: Sulafat
         run: |
           cat > daily.py <<'PY'
-          import os, json, base64, subprocess, sys, time, datetime, urllib.request, urllib.error
+          import imageio_ffmpeg, os, json, base64, subprocess, sys, time, datetime, urllib.request, urllib.error
 
           def gemini(model, body):
               req = urllib.request.Request(
@@ -42,10 +42,20 @@ jobs:
           day = datetime.date.today().toordinal()
           category, topic = [x.strip() for x in topics[day % len(topics)].split("|", 1)]
 
+          # 20-day cycle: 12 teaching (60%), 5 family (25%), 3 traits (15%)
+          plan = "TFTTCTFTTFTCTTFTFTCT"
+          kind = plan[day % len(plan)].replace("C", "V")
+          angle, audience, prefix = {
+              "T": ("روش آموزش دادن به کودک، مرحله‌به‌مرحله با مثال کلاسی", "معلمان و مربیان", "آموزش"),
+              "F": ("رفتار، تربیت و همراهی کودک در خانه", "خانواده‌ها", "خانواده"),
+              "V": ("ویژگی‌ها و نیازهای این کودکان و دلیل اهمیت شناخت آن‌ها", "خانواده‌ها و معلمان", "ویژگی‌های"),
+          }[kind]
+
           prompt = f"""برای پادکست آموزشی «رشدینو» متنی درباره‌ی «{topic}» در حوزه‌ی «{category}» بنویس.
-          مخاطب: خانواده‌ها و معلمان کودکان با نیازهای ویژه.
+          تمرکز این قسمت: {angle}.
+          مخاطب: {audience}ِ کودکان با نیازهای ویژه.
           حدود ۲۵۰ کلمه، فارسی گفتاری، گرم و صمیمی.
-          با سلام شروع کن، دو تا چهار راهکار ساده و عملی با مثال بگو، و کوتاه خداحافظی کن.
+          با سلام شروع کن، دو تا چهار نکته‌ی ساده و روشن با مثال بگو، و کوتاه خداحافظی کن.
           فقط نکته‌های پذیرفته‌شده را بگو. آمار، نقل‌قول، دارو و تشخیص نیاور و قول درمان نده.
           فقط متنی را بنویس که باید خوانده شود؛ بدون تیتر، ستاره، ایموجی و توضیح اضافه."""
 
@@ -61,11 +71,15 @@ jobs:
               "generationConfig": {"responseModalities": ["AUDIO"],
                                    "speechConfig": {"voiceConfig": {"voice": os.environ["VOICE"]}}}})
           open("voice.wav", "wb").write(base64.b64decode(parts[0]["inlineData"]["data"]))
-          subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "voice.wav", "-b:a", "96k", "podcast.mp3"], check=True)
+          subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", "voice.wav", "-b:a", "96k", "podcast.mp3"], check=True)
 
-          tag = lambda s: "#" + s.replace("‌", "_").replace("-", "_").replace(" ", "_")
-          caption = (f"{tag(category)}\n\n🎧 {topic}\n\n🤖 متن و صدا با هوش مصنوعی ساخته شده است.\n\n"
-                     f"🌱 رشدینو | برای رشد بهتر\n📢 @ROSHDINOO_GROUP\n\n#پادکست #رشدینو #آموزش_استثنایی")
+          names = {"طیف اوتیسم": "اوتیسم", "کاردرمانی": "کاردرمانی", "بازی‌درمانی": "بازی_درمانی",
+                   "خانواده و معلم": "کودکان_استثنایی", "بیش‌فعالی و کم‌توجهی": "بیش_فعالی"}
+          clean = lambda x: x.replace("\u200c", "_").replace("-", "_").replace(" ", "_")
+          name = names.get(category, clean(category))
+          first = f"#{clean(prefix)}_{name}"
+          caption = (f"{first}\n\n🎧 {topic}\n\n🤖 متن و صدا با هوش مصنوعی ساخته شده است.\n\n"
+                     f"🌱 رشدینو | برای رشد بهتر\n📢 @ROSHDINOO_GROUP\n\n#{name} #پادکست #رشدینو #آموزش_استثنایی")
           out = subprocess.run([
               "curl", "-sS", f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendAudio",
               "--form-string", f"chat_id={os.environ['CHANNEL_ID']}",
