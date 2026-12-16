@@ -1,0 +1,76 @@
+name: podcast-test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Make and send podcast
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          VOICE: Sulafat
+        run: |
+          cat > podcast.py <<'PY'
+          import os, json, base64, subprocess, sys, urllib.request, urllib.error
+
+          TEXT = """
+          سلام. به پادکست رُشدینو خوش آمدید. رشدینو، برای رشد بهتر.
+          موضوع امروز این است: چرا بعضی بچه‌ها دستور را انجام نمی‌دهند، و چه کاری از ما برمی‌آید؟
+          گاهی فکر می‌کنیم کودک لج‌بازی می‌کند. اما خیلی وقت‌ها مشکل جای دیگری است. شاید حواسش جای دیگری بوده، یا دستور ما طولانی و مبهم بوده است.
+          امروز ده راهکار ساده را با هم مرور می‌کنیم.
+          اول. قبل از گفتن دستور، توجه کودک را جلب کنید. کنارش بروید تا شما را ببیند. اگر نگاه کردن در چشم برایش سخت است، مجبورش نکنید.
+          دوم. حواس‌پرتی‌ها را کم کنید. مثلاً تلویزیون را خاموش کنید.
+          سوم. آرام حرف بزنید. صدای بلند، فهمیدن را سخت‌تر می‌کند.
+          چهارم. صبر کنید. بعد از دستور، سه تا هفت ثانیه فرصت بدهید. اگر لازم شد، دوباره بگویید.
+          پنجم. مطمئن شوید که فهمیده است. از او بخواهید دستور را تکرار کند، یا کار را نشان بدهد.
+          ششم. دستور را سؤالی نگویید. به جای اینکه بپرسید: می‌شود کیفت را بیاوری؟ بگویید: لطفاً کیفت را بیاور.
+          هفتم. هر بار فقط یک دستور بدهید.
+          هشتم. اگر کار چند مرحله دارد، مرحله‌ها را بشمارید. اول دست‌هایت را بشور. بعد بیا سر سفره.
+          نهم. دقیق بگویید. به جای «اتاقت را مرتب کن»، بگویید: «ماشین‌ها را در سبد بگذار».
+          دهم. از نشانه‌های دیداری کمک بگیرید. با دست اشاره کنید، تصویر نشان بدهید، یا خودتان انجام دهید.
+          لازم نیست هر ده راهکار را یک‌جا اجرا کنید. امروز فقط یکی را انتخاب کنید و چند روز تمرینش کنید. هر کودک فرق دارد. اگر این مشکل زیاد و ماندگار است، با متخصص مشورت کنید.
+          ممنون که همراه ما بودید. رشدینو، برای رشد بهتر.
+          """
+
+          STYLE = "با لحنی گرم، صمیمی و آرام، مثل یک معلم مهربان، روان و بدون مکث‌های طولانی"
+
+          body = {
+              "contents": [{"role": "user", "parts": [{"text": TEXT, "speech_metadata": {"style": STYLE}}]}],
+              "generationConfig": {
+                  "responseModalities": ["AUDIO"],
+                  "speechConfig": {"voiceConfig": {"voice": os.environ["VOICE"]}},
+              },
+          }
+          req = urllib.request.Request(
+              "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
+              data=json.dumps(body).encode(),
+              headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"},
+          )
+          try:
+              res = json.load(urllib.request.urlopen(req, timeout=600))
+          except urllib.error.HTTPError as e:
+              sys.exit(f"Gemini error {e.code}: {e.read().decode()}")
+
+          audio = res["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+          open("voice.wav", "wb").write(base64.b64decode(audio))
+          subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "voice.wav", "-b:a", "96k", "podcast.mp3"], check=True)
+
+          out = subprocess.run([
+              "curl", "-sS", f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendAudio",
+              "--form-string", f"chat_id={os.environ['CHANNEL_ID']}",
+              "--form-string", "title=پادکست آزمایشی رشدینو",
+              "--form-string", "caption=🎧 قسمت آزمایشی پادکست رشدینو\n\n🌱 رشدینو | برای رشد بهتر",
+              "-F", "audio=@podcast.mp3",
+          ], capture_output=True, text=True, check=True).stdout
+          if not json.loads(out).get("ok"):
+              sys.exit("Telegram error: " + out)
+          print("Done")
+          PY
+          python3 podcast.py
