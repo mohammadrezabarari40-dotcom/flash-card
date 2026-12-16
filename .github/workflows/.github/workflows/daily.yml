@@ -1,0 +1,80 @@
+name: podcast-daily
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 16 * * *"   # 20:00 Tehran
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Make and send podcast
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          VOICE: Sulafat
+        run: |
+          cat > daily.py <<'PY'
+          import os, json, base64, subprocess, sys, time, datetime, urllib.request, urllib.error
+
+          def gemini(model, body):
+              req = urllib.request.Request(
+                  f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                  data=json.dumps(body).encode(),
+                  headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"})
+              for attempt in range(3):
+                  try:
+                      return json.load(urllib.request.urlopen(req, timeout=600))["candidates"][0]["content"]["parts"]
+                  except urllib.error.HTTPError as e:
+                      msg = f"Gemini error {e.code}: {e.read().decode()}"
+                      if e.code not in (429, 500, 503) or attempt == 2:
+                          sys.exit(msg)
+                      time.sleep(60)
+
+          topics = [l.strip() for l in open("topics.txt", encoding="utf-8") if "|" in l]
+          day = datetime.date.today().toordinal()
+          category, topic = [x.strip() for x in topics[day % len(topics)].split("|", 1)]
+
+          prompt = f"""برای پادکست آموزشی «رشدینو» متنی درباره‌ی «{topic}» در حوزه‌ی «{category}» بنویس.
+          مخاطب: خانواده‌ها و معلمان کودکان با نیازهای ویژه.
+          حدود ۲۵۰ کلمه، فارسی گفتاری، گرم و صمیمی.
+          با سلام شروع کن، دو تا چهار راهکار ساده و عملی با مثال بگو، و کوتاه خداحافظی کن.
+          فقط نکته‌های پذیرفته‌شده را بگو. آمار، نقل‌قول، دارو و تشخیص نیاور و قول درمان نده.
+          فقط متنی را بنویس که باید خوانده شود؛ بدون تیتر، ستاره، ایموجی و توضیح اضافه."""
+
+          parts = gemini("gemini-3.8-flash", {"contents": [{"role": "user", "parts": [{"text": prompt}]}]})
+          text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+          if not text:
+              sys.exit("Empty text from Gemini")
+          print(text)
+
+          parts = gemini("gemini-3.8-flash-tts", {
+              "contents": [{"role": "user", "parts": [{"text": text, "speech_metadata": {
+                  "style": "با لحنی گرم، صمیمی و آرام، مثل یک معلم مهربان، روان و بدون مکث‌های طولانی"}}]}],
+              "generationConfig": {"responseModalities": ["AUDIO"],
+                                   "speechConfig": {"voiceConfig": {"voice": os.environ["VOICE"]}}}})
+          open("voice.wav", "wb").write(base64.b64decode(parts[0]["inlineData"]["data"]))
+          subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "voice.wav", "-b:a", "96k", "podcast.mp3"], check=True)
+
+          tag = lambda s: "#" + s.replace("‌", "_").replace("-", "_").replace(" ", "_")
+          caption = (f"{tag(category)}\n\n🎧 {topic}\n\n🤖 متن و صدا با هوش مصنوعی ساخته شده است.\n\n"
+                     f"🌱 رشدینو | برای رشد بهتر\n📢 @ROSHDINOO_GROUP\n\n#پادکست #رشدینو #آموزش_استثنایی")
+          out = subprocess.run([
+              "curl", "-sS", f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendAudio",
+              "--form-string", f"chat_id={os.environ['CHANNEL_ID']}",
+              "--form-string", f"title={topic}",
+              "--form-string", "performer=رشدینو",
+              "--form-string", f"caption={caption}",
+              "-F", "audio=@podcast.mp3"], capture_output=True, text=True, check=True).stdout
+          if not json.loads(out).get("ok"):
+              sys.exit("Telegram error: " + out)
+          print("Done")
+          PY
+          python3 daily.py
