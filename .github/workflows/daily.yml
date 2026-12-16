@@ -39,7 +39,7 @@ jobs:
                       time.sleep(60)
 
           topics = [l.strip() for l in open("topics.txt", encoding="utf-8") if "|" in l]
-          day = datetime.date.today().toordinal()
+          day = int(os.environ.get("GITHUB_RUN_NUMBER", "1")) - 1  # new topic on every run
           category, topic = [x.strip() for x in topics[day % len(topics)].split("|", 1)]
 
           # 20-day cycle: 12 teaching (60%), 5 family (25%), 3 traits (15%)
@@ -78,7 +78,21 @@ jobs:
           clean = lambda x: x.replace("\u200c", "_").replace("-", "_").replace(" ", "_")
           name = names.get(category, clean(category))
           first = f"#{clean(prefix)}_{name}"
-          caption = (f"{first}\n\n🎧 {topic}\n\n🤖 متن و صدا با هوش مصنوعی ساخته شده است.\n\n"
+          slogans = [
+              "رشدینو، همراه شما در مسیر رشد فرزندان و دانش‌آموزان‌تان",
+              "با رشدینو، هر روز یک قدم رو به رشد",
+              "رشدینو، کنار خانواده‌ها و معلمان مهربان",
+              "هر کودک، دنیایی از توانایی است",
+              "قدم‌های کوچک، پیشرفت‌های بزرگ می‌سازند",
+              "با صبر و محبت، هر آموزشی شیرین‌تر می‌شود",
+              "رشدینو، دوست و همراه کودکان استثنایی",
+              "امروز یاد بگیریم، فردا بهتر همراهی کنیم",
+              "هر لبخند کودک، نشانه‌ی یک موفقیت است",
+              "رشدینو را به دوستان و همکارانتان معرفی کنید",
+              "یادگیری برای همه، با هر توانایی",
+              "کنار هم، دنیای بهتری برای بچه‌ها می‌سازیم",
+          ]
+          caption = (f"{first}\n\n🎧 {topic}\n\n💚 {slogans[day % len(slogans)]}\n\n"
                      f"🌱 رشدینو | برای رشد بهتر\n📢 @ROSHDINOO_GROUP\n\n#{name} #پادکست #رشدینو #آموزش_استثنایی")
           out = subprocess.run([
               "curl", "-sS", f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendAudio",
